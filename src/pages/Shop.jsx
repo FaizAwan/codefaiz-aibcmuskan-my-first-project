@@ -1,104 +1,89 @@
-import { useEffect, useState } from 'react';
-import { useParams, useSearchParams } from 'react-router-dom';
-import { api } from '../lib/api.js';
+import { useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import ProductCard from '../components/ProductCard.jsx';
-
-const titles = {
-  clothing: 'Clothing',
-  perfumes: 'Perfumes',
-  watches: 'Watches',
-  heels: 'Heels',
-};
+import { categories, products } from '../data/catalog.js';
 
 export default function Shop() {
-  const { category } = useParams();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const [products, setProducts] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [params, setParams] = useSearchParams();
+  const category = params.get('category') || '';
+  const search = params.get('search') || '';
+  const sort = params.get('sort') || 'default';
 
-  const search = searchParams.get('search') || '';
-  const sort = searchParams.get('sort') || '';
-  const max = searchParams.get('max') || '';
-
-  useEffect(() => {
-    setLoading(true);
-    const qs = new URLSearchParams();
-    if (category) qs.set('category', category);
-    if (search) qs.set('search', search);
-    if (sort) qs.set('sort', sort);
-    if (max) qs.set('max', max);
-
-    api(`/products?${qs.toString()}`)
-      .then((data) => { setProducts(data); setError(''); })
-      .catch((err) => setError(err.message))
-      .finally(() => setLoading(false));
-  }, [category, search, sort, max]);
-
-  const updateParam = (key, value) => {
-    const next = new URLSearchParams(searchParams);
-    if (value) next.set(key, value); else next.delete(key);
-    setSearchParams(next);
+  const setParam = (key, value) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next);
   };
 
-  const title = category ? titles[category] || 'Shop' : 'All Products';
+  const list = useMemo(() => {
+    let result = [...products];
+    if (category) result = result.filter((p) => p.category === category);
+    if (search) {
+      const q = search.toLowerCase();
+      result = result.filter((p) => p.name.toLowerCase().includes(q) || p.description.toLowerCase().includes(q));
+    }
+    if (sort === 'price-asc') result.sort((a, b) => a.price - b.price);
+    if (sort === 'price-desc') result.sort((a, b) => b.price - a.price);
+    return result;
+  }, [category, search, sort]);
+
+  const title = categories.find((c) => c.slug === category)?.name || 'All Products';
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6">
-      <div className="mb-10">
-        <p className="text-xs uppercase tracking-[0.25em] text-beige-400">Belle Atelier</p>
-        <h1 className="mt-2 font-serif text-4xl font-semibold text-brown-900">{title}</h1>
+      <div className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
+        <div>
+          <h1 className="font-serif text-4xl font-bold text-brown-800">{title}</h1>
+          <p className="mt-2 text-sm text-brown-500">{list.length} products</p>
+        </div>
+        <div className="flex flex-wrap gap-3">
+          <input
+            className="input md:w-64"
+            placeholder="Search products..."
+            value={search}
+            onChange={(e) => setParam('search', e.target.value)}
+            aria-label="Search products"
+          />
+          <select
+            className="input md:w-48"
+            value={sort}
+            onChange={(e) => setParam('sort', e.target.value === 'default' ? '' : e.target.value)}
+            aria-label="Sort products"
+          >
+            <option value="default">Featured</option>
+            <option value="price-asc">Price: Low to High</option>
+            <option value="price-desc">Price: High to Low</option>
+          </select>
+        </div>
       </div>
 
-      {/* Filters */}
-      <div className="mb-10 grid gap-4 rounded-2xl bg-beige-50 p-5 ring-1 ring-beige-200 md:grid-cols-4">
-        <input
-          type="search"
-          placeholder="Search products..."
-          defaultValue={search}
-          onKeyDown={(e) => e.key === 'Enter' && updateParam('search', e.currentTarget.value.trim())}
-          onBlur={(e) => updateParam('search', e.currentTarget.value.trim())}
-          className="input md:col-span-2"
-          aria-label="Search products"
-        />
-        <select
-          value={sort}
-          onChange={(e) => updateParam('sort', e.target.value)}
-          className="input"
-          aria-label="Sort products"
+      <div className="mt-6 flex flex-wrap gap-2">
+        <button
+          onClick={() => setParam('category', '')}
+          className={`rounded-full px-4 py-2 text-sm font-medium ${!category ? 'bg-brown-700 text-white' : 'bg-beige-100 text-brown-700'}`}
         >
-          <option value="">Featured</option>
-          <option value="newest">Newest</option>
-          <option value="price-asc">Price: Low to High</option>
-          <option value="price-desc">Price: High to Low</option>
-        </select>
-        <select
-          value={max}
-          onChange={(e) => updateParam('max', e.target.value)}
-          className="input"
-          aria-label="Maximum price"
-        >
-          <option value="">Any price</option>
-          <option value="5000">Under Rs 5,000</option>
-          <option value="10000">Under Rs 10,000</option>
-          <option value="15000">Under Rs 15,000</option>
-        </select>
+          All
+        </button>
+        {categories.map((c) => (
+          <button
+            key={c.slug}
+            onClick={() => setParam('category', c.slug)}
+            className={`rounded-full px-4 py-2 text-sm font-medium ${category === c.slug ? 'bg-brown-700 text-white' : 'bg-beige-100 text-brown-700'}`}
+          >
+            {c.name}
+          </button>
+        ))}
       </div>
 
-      {loading && <p className="text-brown-600">Loading products...</p>}
-      {error && <p className="rounded-lg bg-red-50 p-4 text-red-700">{error}</p>}
-
-      {!loading && !error && products.length === 0 && (
-        <div className="py-20 text-center">
-          <p className="font-serif text-2xl text-brown-800">No products match your filters.</p>
-          <p className="mt-2 text-brown-600">Try adjusting your search or price range.</p>
+      {list.length ? (
+        <div className="mt-10 grid grid-cols-2 gap-6 lg:grid-cols-4">
+          {list.map((p) => (
+            <ProductCard key={p.id} product={p} />
+          ))}
         </div>
-      )}
-
-      {!loading && products.length > 0 && (
-        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {products.map((p) => <ProductCard key={p.id} product={p} />)}
-        </div>
+      ) : (
+        <p className="mt-16 text-center text-brown-500">No products match your search.</p>
       )}
     </div>
   );
