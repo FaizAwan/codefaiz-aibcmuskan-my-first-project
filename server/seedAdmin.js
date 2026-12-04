@@ -1,7 +1,8 @@
 // Run once: node server/seedAdmin.js  -> creates the admin account from .env
-require('dotenv').config();
-const bcrypt = require('bcryptjs');
-const pool = require('./db');
+import dotenv from 'dotenv';
+import bcrypt from 'bcryptjs';
+import pool from './db.js';
+dotenv.config();
 
 (async () => {
   const email = process.env.ADMIN_EMAIL || 'admin@belleatelier.pk';

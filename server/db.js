@@ -1,5 +1,6 @@
-const mysql = require('mysql2/promise');
-require('dotenv').config();
+import mysql from 'mysql2/promise';
+import dotenv from 'dotenv';
+dotenv.config();
 
 // Connection pool: reuses connections and uses prepared statements via .execute()
 const pool = mysql.createPool({
@@ -13,4 +14,14 @@ const pool = mysql.createPool({
   charset: 'utf8mb4',
 });
 
-module.exports = pool;
+// Quick check so the server can report whether MySQL is reachable
+export async function isDbReady() {
+  try {
+    await pool.query('SELECT 1');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export default pool;

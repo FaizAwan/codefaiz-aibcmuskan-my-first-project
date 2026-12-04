@@ -1,23 +1,35 @@
-require('dotenv').config();
-const express = require('express');
-const cors = require('cors');
-const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
-const pool = require('./db');
-const { requireAuth, requireAdmin } = require('./middleware');
+import dotenv from 'dotenv';
+import express from 'express';
+import cors from 'cors';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import pool, { isDbReady } from './db.js';
+import { requireAuth, requireAdmin } from './middleware.js';
+import { sampleCategories, sampleProducts } from './sampleData.js';
+
+dotenv.config();
 
 const app = express();
 app.use(cors());
 app.use(express.json());
 
 const PORT = Number(process.env.PORT) || 5000;
+const JWT_SECRET = process.env.JWT_SECRET || 'dev_secret';
 
-// Helper to build a slug from a product name
+// If MySQL is not set up yet, the store still works with built-in sample data
+let dbReady = false;
+isDbReady().then((ok) => {
+  dbReady = ok;
+  console.log(ok
+    ? 'MySQL connected.'
+    : 'MySQL not reachable: running in demo mode with sample products (read-only).');
+});
+
 const slugify = (text) =>
   text.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
 
 // ---------- Health ----------
-app.get('/api/health', (req, res) => res.json({ ok: true }));
+app.get('/api/health', (req, res) => res.json({ ok: true, database: dbReady }));
 
 // ---------- Auth ----------
 app.post('/api/auth/register', async (req, res) => {
@@ -26,6 +38,8 @@ app.post('/api/auth/register', async (req, res) => {
     if (!name || !email || !password || password.length < 6) {
       return res.status(400).json({ message: 'Name, email and a 6+ character password are required.' });
     }
+    if (!dbReady) return res.status(503).json({ message: 'Database is not connected yet. Please set up MySQL.' });
+
     const [exists] = await pool.execute('SELECT id FROM users WHERE email = ?', [email]);
     if (exists.length) return res.status(409).json({ message: 'This email is already registered.' });
 
@@ -35,7 +49,7 @@ app.post('/api/auth/register', async (req, res) => {
       [name, email, hash, 'customer']
     );
     const user = { id: result.insertId, name, email, role: 'customer' };
-    const token = jwt.sign(user, process.env.JWT_SECRET, { expiresIn: '7d' });
+    const token = jwt.sign(user, JWT_SECRET, { expiresIn: '7d' });
     res.status(201).json({ token, user });
   } catch (err) {
     console.error(err);
@@ -46,13 +60,15 @@ app.post('/api/auth/register', async (req, res) => {
 app.post('/api/auth/login', async (req, res) => {
   try {
     const { email, password } = req.body;
+    if (!dbReady) return res.status(503).json({ message: 'Database is not connected yet. Please set up MySQL.' });
+
     const [rows] = await pool.execute('SELECT * FROM users WHERE email = ?', [email]);
     const row = rows[0];
     if (!row || !(await bcrypt.compare(password || '', row.password_hash))) {
       return res.status(401).json({ message: 'Incorrect email or password.' });
     }
     const user = { id: row.id, name: row.name, email: row.email, role: row.role };
-    const token = jwt.sign(user, process.env.JWT_SECRET, { expiresIn: '7d' });
+    const token = jwt.sign(user, JWT_SECRET, { expiresIn: '7d' });
     res.json({ token, user });
   } catch (err) {
     console.error(err);
@@ -66,6 +82,7 @@ app.get('/api/auth/me', requireAuth, (req, res) => {
 
 // ---------- Catalog ----------
 app.get('/api/categories', async (req, res) => {
+  if (!dbReady) return res.json(sampleCategories);
   const [rows] = await pool.execute('SELECT id, name, slug FROM categories ORDER BY id');
   res.json(rows);
 });
@@ -74,25 +91,28 @@ app.get('/api/categories', async (req, res) => {
 app.get('/api/products', async (req, res) => {
   try {
     const { category, search, sort, min, max } = req.query;
+
+    if (!dbReady) {
+      // Demo mode: filter the sample data in memory
+      let list = [...sampleProducts];
+      if (category) list = list.filter((p) => p.category_slug === category);
+      if (search) {
+        const q = String(search).toLowerCase();
+        list = list.filter((p) => p.name.toLowerCase().includes(q) || p.description.toLowerCase().includes(q));
+      }
+      if (min) list = list.filter((p) => p.price_pkr >= Number(min));
+      if (max) list = list.filter((p) => p.price_pkr <= Number(max));
+      if (sort === 'price-asc') list.sort((a, b) => a.price_pkr - b.price_pkr);
+      if (sort === 'price-desc') list.sort((a, b) => b.price_pkr - a.price_pkr);
+      return res.json(list);
+    }
+
     const where = [];
     const params = [];
-
-    if (category) {
-      where.push('c.slug = ?');
-      params.push(category);
-    }
-    if (search) {
-      where.push('(p.name LIKE ? OR p.description LIKE ?)');
-      params.push(`%${search}%`, `%${search}%`);
-    }
-    if (min) {
-      where.push('p.price_pkr >= ?');
-      params.push(Number(min));
-    }
-    if (max) {
-      where.push('p.price_pkr <= ?');
-      params.push(Number(max));
-    }
+    if (category) { where.push('c.slug = ?'); params.push(category); }
+    if (search) { where.push('(p.name LIKE ? OR p.description LIKE ?)'); params.push(`%${search}%`, `%${search}%`); }
+    if (min) { where.push('p.price_pkr >= ?'); params.push(Number(min)); }
+    if (max) { where.push('p.price_pkr <= ?'); params.push(Number(max)); }
 
     const orderBy = {
       'price-asc': 'p.price_pkr ASC',
@@ -117,6 +137,10 @@ app.get('/api/products', async (req, res) => {
 });
 
 app.get('/api/products/:slug', async (req, res) => {
+  if (!dbReady) {
+    const found = sampleProducts.find((p) => p.slug === req.params.slug);
+    return found ? res.json(found) : res.status(404).json({ message: 'Product not found.' });
+  }
   const [rows] = await pool.execute(
     `SELECT p.*, c.name AS category_name, c.slug AS category_slug
      FROM products p JOIN categories c ON c.id = p.category_id
@@ -129,6 +153,7 @@ app.get('/api/products/:slug', async (req, res) => {
 
 // ---------- Orders (customer) ----------
 app.post('/api/orders', requireAuth, async (req, res) => {
+  if (!dbReady) return res.status(503).json({ message: 'Orders need the MySQL database. Please set it up first.' });
   const conn = await pool.getConnection();
   try {
     const { items, customer_name, phone, shipping_address } = req.body;
@@ -179,6 +204,7 @@ app.post('/api/orders', requireAuth, async (req, res) => {
 });
 
 app.get('/api/orders/mine', requireAuth, async (req, res) => {
+  if (!dbReady) return res.json([]);
   const [orders] = await pool.execute(
     'SELECT id, total_pkr, status, created_at FROM orders WHERE user_id = ? ORDER BY id DESC',
     [req.user.id]
@@ -188,12 +214,14 @@ app.get('/api/orders/mine', requireAuth, async (req, res) => {
 
 // ---------- Admin ----------
 app.get('/api/admin/stats', requireAuth, requireAdmin, async (req, res) => {
+  if (!dbReady) return res.json({ products: sampleProducts.length, orders: 0, revenue: 0 });
   const [[products]] = await pool.execute('SELECT COUNT(*) AS count FROM products');
   const [[orders]] = await pool.execute('SELECT COUNT(*) AS count, COALESCE(SUM(total_pkr),0) AS revenue FROM orders');
   res.json({ products: products.count, orders: orders.count, revenue: orders.revenue });
 });
 
 app.get('/api/admin/orders', requireAuth, requireAdmin, async (req, res) => {
+  if (!dbReady) return res.json([]);
   const [rows] = await pool.execute(
     `SELECT o.id, o.total_pkr, o.status, o.customer_name, o.phone, o.shipping_address, o.created_at
      FROM orders o ORDER BY o.id DESC`
@@ -219,7 +247,7 @@ app.post('/api/admin/products', requireAuth, requireAdmin, async (req, res) => {
       [category_id, name, slug, description || '', price_pkr, stock || 0, image_url || '']
     );
     res.status(201).json({ id: result.insertId, slug });
-  } catch (err) {
+  } catch {
     res.status(400).json({ message: 'Could not add product. Check the fields.' });
   }
 });
@@ -233,7 +261,6 @@ app.delete('/api/admin/products/:id', requireAuth, requireAdmin, async (req, res
   }
 });
 
-// ---------- Start ----------
 app.listen(PORT, () => {
   console.log(`Belle Atelier API running on http://localhost:${PORT}`);
 });

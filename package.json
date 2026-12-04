@@ -2,6 +2,7 @@
   "name": "belle-atelier",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "Belle Atelier - women's fashion ecommerce (clothing, perfumes, watches, heels) priced in PKR",
   "scripts": {
     "dev": "concurrently \"npm run server\" \"npm run client\"",
